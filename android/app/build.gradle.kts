@@ -1,0 +1,127 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlinx.serialization)
+    alias(libs.plugins.kotlin.compose)
+}
+
+// The latest semver git tag (X.Y.Z, no prefix) is the single source of truth for the app
+// version. Tagging a release is the only version bump needed; CI enforces tag validity.
+fun runGit(vararg args: String): String? = try {
+    val process = ProcessBuilder("git", *args).directory(rootDir).start()
+    val output = process.inputStream.bufferedReader().readText().trim()
+    if (process.waitFor() == 0 && output.isNotEmpty()) output else null
+} catch (e: Exception) {
+    null
+}
+
+val semverRegex = Regex("""^(\d+)\.(\d+)\.(\d+)$""")
+val baseVersionTag = runGit("describe", "--tags", "--match", "[0-9]*.[0-9]*.[0-9]*", "--abbrev=0")
+val describedVersion = runGit("describe", "--tags", "--match", "[0-9]*.[0-9]*.[0-9]*", "--dirty")
+val semverMatch = baseVersionTag?.let { semverRegex.find(it) }
+
+if (semverMatch == null && System.getenv("CI") != null) {
+    throw GradleException(
+        "No semver tag (X.Y.Z) reachable from HEAD. CI builds require full git history: " +
+        "use actions/checkout with fetch-depth: 0."
+    )
+}
+
+val appVersionName = describedVersion ?: "0.0.0-dev"
+val appVersionCode = semverMatch?.destructured?.let { (major, minor, patch) ->
+    major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
+} ?: 1
+
+android {
+    namespace = "app.healthquery.sync"
+    compileSdk = 37
+
+    defaultConfig {
+        // The hard fork owns its install, credential, source, and Health Connect permission
+        // identity independently from both upstream projects.
+        applicationId = "app.healthquery.sync"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = appVersionCode
+        versionName = appVersionName
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            // Signing is driven by environment variables so CI can sign via GitHub Secrets
+            // while local builds without a keystore stay unsigned. See docs/KEYSTORE_SETUP.md.
+            val keystorePath = System.getenv("KEYSTORE_PATH")
+            val keystorePassword = System.getenv("KEYSTORE_PASSWORD")
+            val keyAliasEnv = System.getenv("KEY_ALIAS")
+            val keyPasswordEnv = System.getenv("KEY_PASSWORD")
+            if (keystorePath != null && keystorePassword != null && keyAliasEnv != null && keyPasswordEnv != null) {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            if (System.getenv("KEYSTORE_PATH") != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+    buildFeatures {
+        compose = true
+    }
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+        freeCompilerArgs.addAll(
+            "-opt-in=androidx.health.connect.client.ExperimentalDeduplicationApi",
+            "-opt-in=androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi",
+            "-opt-in=kotlin.RequiresOptIn"
+        )
+    }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.ui)
+    implementation(libs.androidx.ui.graphics)
+    implementation(libs.androidx.ui.tooling.preview)
+    implementation(libs.androidx.material3)
+    implementation(libs.androidx.material.icons.extended)
+    implementation(libs.androidx.health.connect)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.core.splashscreen)
+    implementation(libs.okhttp)
+    implementation(libs.zxing.embedded)
+    implementation(libs.kotlinx.serialization.json)
+
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.ui.test.junit4)
+    debugImplementation(libs.androidx.ui.tooling)
+    debugImplementation(libs.androidx.ui.test.manifest)
+}

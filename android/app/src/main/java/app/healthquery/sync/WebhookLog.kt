@@ -1,0 +1,23 @@
+package app.healthquery.sync
+
+import kotlinx.serialization.Serializable
+
+enum class LogType {
+    HEALTH_CONNECT,
+    SCREEN_TIME
+}
+
+@Serializable
+data class WebhookLog(
+    val id: String,
+    val timestamp: Long,
+    val url: String,
+    val statusCode: Int?,
+    val success: Boolean,
+    val errorMessage: String?,
+    val dataType: String?,
+    val recordCount: Int?,
+    val rawPayload: String? = null,
+    val logType: String = LogType.HEALTH_CONNECT.name, // "HEALTH_CONNECT" or "SCREEN_TIME"
+    val note: String? = null // e.g. "Recovered on attempt 2 of 3" for successes after retries
+)

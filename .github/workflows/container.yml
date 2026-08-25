@@ -1,0 +1,36 @@
+name: Container validation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  single-container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deployment manifests
+        run: docker compose -f docker-compose.example.yml config
+      - name: Build the single-container image
+        run: docker build --tag healthquery:ci .
+      - name: Smoke test dashboard and API
+        env:
+          CI_INGEST_TOKEN: ci-ingest-token
+          CI_READ_TOKEN: ci-read-token
+        run: |
+          docker run --detach --rm --name healthquery-ci --publish 8000:8000 \
+            --env HEALTHQUERY_INGEST_TOKEN="$CI_INGEST_TOKEN" \
+            --env HEALTHQUERY_READ_TOKEN="$CI_READ_TOKEN" \
+            healthquery:ci
+          trap 'docker stop healthquery-ci' EXIT
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8000/api/health; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8000/ | grep -q "HealthQuery"
+          curl --fail --silent --header "Authorization: Bearer $CI_READ_TOKEN" \
+            http://127.0.0.1:8000/api/health/overview >/dev/null
